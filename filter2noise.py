@@ -425,7 +425,7 @@ class SigmaPredictor(nn.Module):
         attention_scale (float): Scale factor for scaled dot-product attention.
     """
 
-    def __init__(self, patch_size=8):
+    def __init__(self, patch_size=8, sigma_smoothing=0.0):
         """
         Args:
             patch_size (int, optional): Patch size for non-overlapping patches. Defaults to 8.
@@ -433,6 +433,17 @@ class SigmaPredictor(nn.Module):
         """
         super().__init__()
         self.patch_size = patch_size
+        if isinstance(sigma_smoothing, (list, tuple)):
+            if len(sigma_smoothing) != 3:
+                raise ValueError('Expected three sigma channel strengths')
+            sigma_smoothing = tuple(float(v) for v in sigma_smoothing)
+            values = sigma_smoothing
+        else:
+            sigma_smoothing = float(sigma_smoothing)
+            values = (sigma_smoothing,)
+        if not all(math.isfinite(v) and 0 <= v <= 1 for v in values):
+            raise ValueError('Sigma smoothing strengths must be in [0,1]')
+        self.sigma_smoothing = sigma_smoothing
         self.hidden_dim = 8
 
         self.query = nn.LazyLinear(self.hidden_dim)
@@ -502,8 +513,24 @@ class SigmaPredictor(nn.Module):
         # Reshape -> [B, 3, H//ps, W//ps]
         sigmas = sigmas.view(b, h // ps, w // ps, 3).permute(0, 3, 1, 2)
 
-        # Upsample to original resolution via nearest neighbor
-        sigmas_resized = F.interpolate(sigmas, size=(h, w), mode='nearest').permute(0, 2, 3, 1)
+        # Zero strength preserves the original path exactly. Smooth parameters,
+        # not the denoised image; these maps are consumed directly by AGBF.
+        strength = self.sigma_smoothing
+        if isinstance(strength, tuple):
+            zero, full = all(v == 0 for v in strength), all(v == 1 for v in strength)
+        else:
+            zero, full = strength == 0, strength == 1
+        nearest = F.interpolate(sigmas, size=(h, w), mode='nearest')
+        if zero:
+            expanded = nearest
+        else:
+            bilinear = F.interpolate(sigmas, size=(h, w), mode='bilinear', align_corners=False)
+            if full:
+                expanded = bilinear
+            else:
+                weight = sigmas.new_tensor(strength).view(1, -1, 1, 1)
+                expanded = (1 - weight) * nearest + weight * bilinear
+        sigmas_resized = expanded.permute(0, 2, 3, 1)
         return sigmas_resized
 
 
@@ -520,14 +547,14 @@ class AGBF(nn.Module):
     """
     _cached_grids = {}
 
-    def __init__(self, patch_size=16):
+    def __init__(self, patch_size=16, sigma_smoothing=0.0):
         """
         Args:
             patch_size (int, optional): Patch size for the SigmaPredictor. Defaults to 16.
             in_channels (int, optional): Number of input channels. Defaults to 1.
         """
         super().__init__()
-        self.sigma_predictor = SigmaPredictor(patch_size=patch_size)
+        self.sigma_predictor = SigmaPredictor(patch_size=patch_size, sigma_smoothing=sigma_smoothing)
 
     def compute_spatial_kernel(self, sx, sy, k, device):
         """
@@ -650,7 +677,7 @@ class DenoisingPipeline(nn.Module):
         stages (nn.ModuleList): A list of AGBF stages.
     """
 
-    def __init__(self, num_stages=2, patch_size=8):
+    def __init__(self, num_stages=2, patch_size=8, sigma_smoothing=0.0, sigma_stage_strengths=None):
         """
         Args:
             num_stages (int, optional): Number of AGBF stages in the pipeline. Defaults to 2.
@@ -658,9 +685,14 @@ class DenoisingPipeline(nn.Module):
             in_channels (int, optional): Number of input channels. Defaults to 1.
         """
         super().__init__()
-        self.stages = nn.ModuleList(
-            [AGBF(patch_size=patch_size) for _ in range(num_stages)]
-        )
+        strengths = [sigma_smoothing] * num_stages
+        if sigma_stage_strengths is not None:
+            if len(sigma_stage_strengths) != num_stages or any(
+                    not isinstance(v, (list, tuple)) or len(v) != 3 for v in sigma_stage_strengths):
+                raise ValueError('Expected three strengths per stage')
+            strengths = sigma_stage_strengths
+        self.stages = nn.ModuleList([
+            AGBF(patch_size=patch_size, sigma_smoothing=value) for value in strengths])
 
     def forward(self, x, return_sigmas=False):
         """

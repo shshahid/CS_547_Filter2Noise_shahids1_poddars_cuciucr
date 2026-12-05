@@ -200,3 +200,9 @@ projectBrief.md
 .kiro/
 
 .claude/
+
+# Generated Smooth Sigma Maps outputs; retain the prepared demo checkpoints.
+/smooth_sigma_optimization/
+/smooth_sigma_results/*
+!/smooth_sigma_results/original.pt
+!/smooth_sigma_results/smooth.pt

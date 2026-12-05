@@ -1,0 +1,76 @@
+FILTER2NOISE + SMOOTH SIGMA MAPS: QUICK START
+
+Use Windows PowerShell. This setup runs on CPU; CUDA and a GPU are not required.
+
+1. GET THE PROJECT
+
+Obtain the current team project folder, including the Smooth Sigma Maps changes.
+For the prepared demo, it must include:
+  filter2noise.py
+  compare_smooth_sigmas.py
+  clean.npy
+  noisy.npy
+  smooth_sigma_results/original.pt
+  smooth_sigma_results/smooth.pt
+
+Open PowerShell and enter the project folder. Adjust this path if needed:
+
+  Set-Location "D:\Codex\ComputerVision\filter2noise\CS_547_Filter2Noise_shahids1_poddars_cuciucr"
+
+2. CREATE AN ENVIRONMENT (CHOOSE A OR B)
+
+A. If Conda is installed:
+
+  conda create --name filter2noise-cpu python=3.11 pip -y
+  conda activate filter2noise-cpu
+
+B. If Conda is not installed:
+
+Install Python 3.11:
+
+  winget install --exact --id Python.Python.3.11
+
+Reopen PowerShell, enter the project folder again, then run:
+
+  py -3.11 -m venv .venv
+  .\.venv\Scripts\Activate.ps1
+
+3. INSTALL PACKAGES
+
+  python -m pip install --upgrade pip
+  python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+  python -m pip install numpy matplotlib scikit-image loguru
+
+4. RUN THE PREPARED DEMO WITHOUT TRAINING
+
+  python compare_smooth_sigmas.py demo --output smooth_sigma_results
+
+The saved models are loaded without retraining. Two windows show the CT image
+comparison and the Sigma maps. Close both windows to finish.
+
+5. TRAIN BOTH MODELS FROM SCRATCH
+
+  python compare_smooth_sigmas.py train --epochs 500 --strength 1 --output smooth_sigma_run2
+
+This trains original Filter2Noise for 500 steps, then Filter2Noise + Smooth Sigma
+Maps for 500 steps. The trained models and results are saved in smooth_sigma_run2.
+The same two windows appear after processing.
+
+Use a new output folder name for each training run. Do not reuse a nonempty folder.
+
+6. RUN THE NEWLY TRAINED MODELS WITHOUT RETRAINING
+
+  python compare_smooth_sigmas.py demo --output smooth_sigma_run2
+
+7. NEXT TIME
+
+Open PowerShell and enter the project folder. Activate the environment:
+
+  conda activate filter2noise-cpu
+
+Or, if using venv:
+
+  .\.venv\Scripts\Activate.ps1
+
+Then repeat step 4 or step 6. Environment creation and package installation are
+needed only once.
