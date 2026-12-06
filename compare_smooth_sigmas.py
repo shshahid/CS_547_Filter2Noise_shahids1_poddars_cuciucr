@@ -104,88 +104,210 @@ def infer(model, noisy, device):
 
 
 def figures(clean, noisy, results, outdir):
-    ##fig, axes = plt.subplots(1, 4, figsize=(16, 5), constrained_layout=True)
-    ##base, smooth = results['original'], results['smooth']
-    fig, axes = plt.subplots(1, 5,
-                             figsize=(20, 5),
-                             constrained_layout=True
-                             )
     base = results['original']
     smooth = results['smooth']
-    edge = results['edge_aware']
-    ##titles = ['Original', 'Noisy', 'Filter2Noise', 'Filter2Noise +\nSmooth Sigma Maps']
-    titles = ['Clean',
-              'Noisy',
-              'Filter2Noise',
-              'Smooth Sigma Maps',
-              'Edge-Aware Smooth Sigma Maps'
-              ]
-    ##images = [clean, noisy, base['image'], smooth['image']]
-    images = [clean,
-              noisy,
-              base['image'],
-              smooth['image'],
-              edge['image']
-              ]
-    ##measures = [None, (base['metrics']['psnr_noisy'], base['metrics']['ssim_noisy']),                (base['metrics']['psnr_denoised'], base['metrics']['ssim_denoised']),        (smooth['metrics']['psnr_denoised'], smooth['metrics']['ssim_denoised'])]
-    measures = [None,
-                (base['metrics']['psnr_noisy'],
-                 base['metrics']['ssim_noisy']
-                 ),
-                (base['metrics']['psnr_denoised'],
-                 base['metrics']['ssim_denoised']
-                 ),
-                (smooth['metrics']['psnr_denoised'],
-                 smooth['metrics']['ssim_denoised']
-                 ),
-                (edge['metrics']['psnr_denoised'],
-                 edge['metrics']['ssim_denoised']
-                 )
-                ]
+    edge = results.get('edge_aware')
 
-    for ax, title, img, metric in zip(axes, titles, images, measures):
-        ax.imshow(img, cmap='gray', vmin=0, vmax=1, interpolation='nearest')
+    # CT image comparison
+    if edge is None:
+        fig, axes = plt.subplots(
+            1, 4,
+            figsize=(16, 5),
+            constrained_layout=True
+        )
+
+        titles = [
+            'Original',
+            'Noisy',
+            'Filter2Noise',
+            'Filter2Noise +\nSmooth Sigma Maps'
+        ]
+
+        images = [
+            clean,
+            noisy,
+            base['image'],
+            smooth['image']
+        ]
+
+        measures = [
+            None,
+            (
+                base['metrics']['psnr_noisy'],
+                base['metrics']['ssim_noisy']
+            ),
+            (
+                base['metrics']['psnr_denoised'],
+                base['metrics']['ssim_denoised']
+            ),
+            (
+                smooth['metrics']['psnr_denoised'],
+                smooth['metrics']['ssim_denoised']
+            )
+        ]
+
+    else:
+        fig, axes = plt.subplots(
+            1, 5,
+            figsize=(20, 5),
+            constrained_layout=True
+        )
+
+        titles = [
+            'Original',
+            'Noisy',
+            'Filter2Noise',
+            'Smooth Sigma Maps',
+            'Edge-Aware Smooth Sigma Maps'
+        ]
+
+        images = [
+            clean,
+            noisy,
+            base['image'],
+            smooth['image'],
+            edge['image']
+        ]
+
+        measures = [
+            None,
+            (
+                base['metrics']['psnr_noisy'],
+                base['metrics']['ssim_noisy']
+            ),
+            (
+                base['metrics']['psnr_denoised'],
+                base['metrics']['ssim_denoised']
+            ),
+            (
+                smooth['metrics']['psnr_denoised'],
+                smooth['metrics']['ssim_denoised']
+            ),
+            (
+                edge['metrics']['psnr_denoised'],
+                edge['metrics']['ssim_denoised']
+            )
+        ]
+
+    for ax, title, img, metric in zip(
+        axes,
+        titles,
+        images,
+        measures
+    ):
+        ax.imshow(
+            img,
+            cmap='gray',
+            vmin=0,
+            vmax=1,
+            interpolation='nearest'
+        )
+
         if metric:
-            title += f'\nPSNR {metric[0]:.3f} dB | SSIM {metric[1]:.5f}'
+            title += (
+                f'\nPSNR {metric[0]:.3f} dB | '
+                f'SSIM {metric[1]:.5f}'
+            )
+
         ax.set_title(title, fontsize=10)
         ax.axis('off')
-    fig.savefig(outdir / 'comparison_ct.png', dpi=250, bbox_inches='tight')
 
-    ##maps = [base['sigmas'][0], smooth['sigmas'][0], base['sigmas'][1], smooth['sigmas'][1]]
-    maps = [base['sigmas'][0],
+    fig.savefig(
+        outdir / 'comparison_ct.png',
+        dpi=250,
+        bbox_inches='tight'
+    )
+
+    # Sigma-map comparison
+    if edge is None:
+        maps = [
+            base['sigmas'][0],
+            smooth['sigmas'][0],
+            base['sigmas'][1],
+            smooth['sigmas'][1]
+        ]
+
+        rows = [
+            'Original — Stage 1',
+            'Extended — Stage 1',
+            'Original — Stage 2',
+            'Extended — Stage 2'
+        ]
+
+    else:
+        maps = [
+            base['sigmas'][0],
             smooth['sigmas'][0],
             edge['sigmas'][0],
             base['sigmas'][1],
             smooth['sigmas'][1],
             edge['sigmas'][1]
-            ]
-    arrays = [s.detach().cpu().numpy()[0] for s in maps]
-    ##fig, axes = plt.subplots(4, 3, figsize=(12, 10), constrained_layout=True)
-    fig, axes = plt.subplots(6,3,
-                             figsize=(12, 15),
-                             constrained_layout=True
-                             )
-    ##rows = ['Original — Stage 1', 'Extended — Stage 1',            'Original — Stage 2', 'Extended — Stage 2']
-    rows = ['Original — Stage 1',
+        ]
+
+        rows = [
+            'Original — Stage 1',
             'Smooth — Stage 1',
             'Edge-Aware — Stage 1',
             'Original — Stage 2',
             'Smooth — Stage 2',
             'Edge-Aware — Stage 2'
-            ]
-    for col, name in enumerate(['Sigma X', 'Sigma Y', 'Sigma R']):
-        low = min(a[..., col].min() for a in arrays)
-        high = max(a[..., col].max() for a in arrays)
+        ]
+
+    arrays = [
+        sigma.detach().cpu().numpy()[0]
+        for sigma in maps
+    ]
+
+    fig, axes = plt.subplots(
+        len(arrays),
+        3,
+        figsize=(12, 2.5 * len(arrays)),
+        constrained_layout=True
+    )
+
+    for col, name in enumerate(
+        ['Sigma X', 'Sigma Y', 'Sigma R']
+    ):
+        low = min(
+            array[..., col].min()
+            for array in arrays
+        )
+
+        high = max(
+            array[..., col].max()
+            for array in arrays
+        )
+
         for row, array in enumerate(arrays):
-            im = axes[row, col].imshow(array[..., col], cmap='viridis',
-                                       vmin=low, vmax=high, interpolation='nearest')
-            axes[row, col].set_title(f'{rows[row]}\n{name}', fontsize=10)
+            im = axes[row, col].imshow(
+                array[..., col],
+                cmap='viridis',
+                vmin=low,
+                vmax=high,
+                interpolation='nearest'
+            )
+
+            axes[row, col].set_title(
+                f'{rows[row]}\n{name}',
+                fontsize=10
+            )
+
             axes[row, col].set_xticks([])
             axes[row, col].set_yticks([])
-            bar = fig.colorbar(im, ax=axes[row, col], shrink=0.8)
-            bar.ax.tick_params(labelsize=8)
-    fig.savefig(outdir / 'comparison_sigmas.png', dpi=250, bbox_inches='tight')
 
+            bar = fig.colorbar(
+                im,
+                ax=axes[row, col],
+                shrink=0.8
+            )
+
+            bar.ax.tick_params(labelsize=8)
+
+    fig.savefig(
+        outdir / 'comparison_sigmas.png',
+        dpi=250,
+        bbox_inches='tight'
+    )
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
