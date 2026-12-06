@@ -37,18 +37,46 @@ def sync(device):
         torch.cuda.synchronize(device)
 
 
-def new_model(config, strength, device):
+def new_model(config,
+              strength,
+              device,
+              edge_aware=False,
+              edge_sensitivity=12.0):
     if isinstance(strength, (list, tuple)):
-        return DenoisingPipeline(num_stages=2, patch_size=config['patch_size'],
-                                 sigma_stage_strengths=strength).to(device)
-    return DenoisingPipeline(num_stages=2, patch_size=config['patch_size'],
-                             sigma_smoothing=strength).to(device)
+        return DenoisingPipeline(
+            num_stages=2,
+            patch_size=config['patch_size'],
+            sigma_stage_strengths=strength,
+            edge_aware_sigma=edge_aware,
+            edge_sensitivity=edge_sensitivity
+        ).to(device)
+
+    return DenoisingPipeline(
+        num_stages=2,
+        patch_size=config['patch_size'],
+        sigma_smoothing=strength,
+        edge_aware_sigma=edge_aware,
+        edge_sensitivity=edge_sensitivity
+    ).to(device)
 
 
-def train_one(noisy, config, strength, device):
+##def train_one(noisy, config, strength, device):
+def train_one(noisy,
+              config,
+              strength,
+              device,
+              edge_aware=False,
+              edge_sensitivity=12.0
+              ):
     # Reset before construction AND lazy initialization on the first loss call.
     setup_environment(config['seed'])
-    model = new_model(config, strength, device)
+    ##model = new_model(config, strength, device)
+    model = new_model(config,
+                      strength,
+                      device,
+                      edge_aware=edge_aware,
+                      edge_sensitivity=edge_sensitivity
+                      )
     optimizer = AdamW(model.parameters(), lr=config['lr'], weight_decay=0.01)
     scheduler = OneCycleLR(optimizer, max_lr=config['lr'],
                            epochs=config['epochs'], steps_per_epoch=1)
@@ -76,13 +104,45 @@ def infer(model, noisy, device):
 
 
 def figures(clean, noisy, results, outdir):
-    fig, axes = plt.subplots(1, 4, figsize=(16, 5), constrained_layout=True)
-    base, smooth = results['original'], results['smooth']
-    titles = ['Original', 'Noisy', 'Filter2Noise', 'Filter2Noise +\nSmooth Sigma Maps']
-    images = [clean, noisy, base['image'], smooth['image']]
-    measures = [None, (base['metrics']['psnr_noisy'], base['metrics']['ssim_noisy']),
-                (base['metrics']['psnr_denoised'], base['metrics']['ssim_denoised']),
-                (smooth['metrics']['psnr_denoised'], smooth['metrics']['ssim_denoised'])]
+    ##fig, axes = plt.subplots(1, 4, figsize=(16, 5), constrained_layout=True)
+    ##base, smooth = results['original'], results['smooth']
+    fig, axes = plt.subplots(1, 5,
+                             figsize=(20, 5),
+                             constrained_layout=True
+                             )
+    base = results['original']
+    smooth = results['smooth']
+    edge = results['edge_aware']
+    ##titles = ['Original', 'Noisy', 'Filter2Noise', 'Filter2Noise +\nSmooth Sigma Maps']
+    titles = ['Clean',
+              'Noisy',
+              'Filter2Noise',
+              'Smooth Sigma Maps',
+              'Edge-Aware Smooth Sigma Maps'
+              ]
+    ##images = [clean, noisy, base['image'], smooth['image']]
+    images = [clean,
+              noisy,
+              base['image'],
+              smooth['image'],
+              edge['image']
+              ]
+    ##measures = [None, (base['metrics']['psnr_noisy'], base['metrics']['ssim_noisy']),                (base['metrics']['psnr_denoised'], base['metrics']['ssim_denoised']),        (smooth['metrics']['psnr_denoised'], smooth['metrics']['ssim_denoised'])]
+    measures = [None,
+                (base['metrics']['psnr_noisy'],
+                 base['metrics']['ssim_noisy']
+                 ),
+                (base['metrics']['psnr_denoised'],
+                 base['metrics']['ssim_denoised']
+                 ),
+                (smooth['metrics']['psnr_denoised'],
+                 smooth['metrics']['ssim_denoised']
+                 ),
+                (edge['metrics']['psnr_denoised'],
+                 edge['metrics']['ssim_denoised']
+                 )
+                ]
+
     for ax, title, img, metric in zip(axes, titles, images, measures):
         ax.imshow(img, cmap='gray', vmin=0, vmax=1, interpolation='nearest')
         if metric:
@@ -91,11 +151,28 @@ def figures(clean, noisy, results, outdir):
         ax.axis('off')
     fig.savefig(outdir / 'comparison_ct.png', dpi=250, bbox_inches='tight')
 
-    maps = [base['sigmas'][0], smooth['sigmas'][0], base['sigmas'][1], smooth['sigmas'][1]]
+    ##maps = [base['sigmas'][0], smooth['sigmas'][0], base['sigmas'][1], smooth['sigmas'][1]]
+    maps = [base['sigmas'][0],
+            smooth['sigmas'][0],
+            edge['sigmas'][0],
+            base['sigmas'][1],
+            smooth['sigmas'][1],
+            edge['sigmas'][1]
+            ]
     arrays = [s.detach().cpu().numpy()[0] for s in maps]
-    fig, axes = plt.subplots(4, 3, figsize=(12, 10), constrained_layout=True)
-    rows = ['Original — Stage 1', 'Extended — Stage 1',
-            'Original — Stage 2', 'Extended — Stage 2']
+    ##fig, axes = plt.subplots(4, 3, figsize=(12, 10), constrained_layout=True)
+    fig, axes = plt.subplots(6,3,
+                             figsize=(12, 15),
+                             constrained_layout=True
+                             )
+    ##rows = ['Original — Stage 1', 'Extended — Stage 1',            'Original — Stage 2', 'Extended — Stage 2']
+    rows = ['Original — Stage 1',
+            'Smooth — Stage 1',
+            'Edge-Aware — Stage 1',
+            'Original — Stage 2',
+            'Smooth — Stage 2',
+            'Edge-Aware — Stage 2'
+            ]
     for col, name in enumerate(['Sigma X', 'Sigma Y', 'Sigma R']):
         low = min(a[..., col].min() for a in arrays)
         high = max(a[..., col].max() for a in arrays)
@@ -121,6 +198,10 @@ def main():
     parser.add_argument('--data-dir', type=Path, default=ROOT)
     parser.add_argument('--epochs', type=int, default=500)
     parser.add_argument('--strength', type=float, default=1.0)
+    parser.add_argument('--edge-sensitivity',
+                        type=float,
+                        default=12.0
+                        )
     parser.add_argument('--sigma-strengths', type=float, nargs=6,
                         help='Override strength: stage 1 X Y R, then stage 2 X Y R')
     parser.add_argument('--seed', type=int, default=77)
@@ -130,6 +211,8 @@ def main():
     args = parser.parse_args()
     if args.epochs < 1 or not 0 <= args.strength <= 1 or args.threads < 1:
         parser.error('epochs/threads must be positive and strength must be in [0,1]')
+    if args.edge_sensitivity <= 0:
+        parser.error('Edge sensitivity must be positive')
     if args.sigma_strengths and not all(0 <= v <= 1 for v in args.sigma_strengths):
         parser.error('All sigma strengths must be in [0,1]')
     strength_setting = [args.sigma_strengths[:3], args.sigma_strengths[3:]] if args.sigma_strengths else args.strength
@@ -154,12 +237,30 @@ def main():
               'patch_size': 8, 'stages': 2, 'strength': strength_setting,
               'noisy_sha256': digest(noisy_path)}
     results = {}
-    for name, strength in [('original', 0.0), ('smooth', strength_setting)]:
+    ##for name, strength in [('original', 0.0), ('smooth', strength_setting)]:
+    experiments = [('original', 0.0, False),
+                   ('smooth', strength_setting, False),
+                   ('edge_aware', strength_setting, True)
+                   ]
+    for name, strength, edge_aware in experiments:
         if args.command == 'train':
             print(f'Training {name}: {config}, strength={strength}', flush=True)
-            model, train_seconds = train_one(noisy, config, strength, device)
-            torch.save({'state_dict': model.state_dict(), 'config': config,
-                        'strength': strength, 'train_seconds': train_seconds}, outdir / f'{name}.pt')
+            ##model, train_seconds = train_one(noisy, config, strength, device)
+            model, train_seconds = train_one(noisy,
+                                             config,
+                                             strength,
+                                             device,
+                                             edge_aware=edge_aware,
+                                             edge_sensitivity=args.edge_sensitivity
+                                             )
+            ##torch.save({'state_dict': model.state_dict(), 'config': config,'strength': strength, 'train_seconds': train_seconds}, outdir / f'{name}.pt')
+            torch.save({'state_dict': model.state_dict(),
+                        'config': config,
+                        'strength': strength,
+                        'edge_aware': edge_aware,
+                        'edge_sensitivity': args.edge_sensitivity,
+                        'train_seconds': train_seconds
+                        }, outdir / f'{name}.pt')
         else:
             checkpoint = torch.load(outdir / f'{name}.pt', map_location=device, weights_only=True)
             config = checkpoint['config']
@@ -169,7 +270,10 @@ def main():
             model.load_state_dict(checkpoint['state_dict'])
             train_seconds = checkpoint['train_seconds']
         output, sigmas, inference_seconds = infer(model, noisy, device)
-        results[name] = {'image': output, 'sigmas': sigmas, 'train_seconds': train_seconds,
+        results[name] = {'image': output,
+                         'sigmas': sigmas,
+                         'edge_aware': edge_aware,
+                         'train_seconds': train_seconds,
                          'inference_seconds': inference_seconds,
                          'boundary_jumps': [boundary_jumps(s, config['patch_size']) for s in sigmas]}
         np.save(outdir / f'{name}_denoised.npy', output)
@@ -185,12 +289,34 @@ def main():
         result['metrics'] = compute_metrics(clean, noisy_np, result['image'], 1)
         result['metrics']['mse_denoised'] = float(np.mean(
             (clean.astype(np.float64) - result['image']) ** 2))
-    delta = {key: results['smooth']['metrics'][key] - results['original']['metrics'][key]
-             for key in ['psnr_denoised', 'ssim_denoised', 'mse_denoised']}
+    metric_names = [
+        'psnr_denoised',
+        'ssim_denoised',
+        'mse_denoised'
+    ]
+
+    delta_smooth = {
+        key: results['smooth']['metrics'][key] - results['original']['metrics'][key]
+        for key in metric_names
+    }
+
+    delta_edge = {
+        key: results['edge_aware']['metrics'][key] - results['original']['metrics'][key]
+        for key in metric_names
+    }
+
+    delta_edge_vs_smooth = {
+        key: results['edge_aware']['metrics'][key] - results['smooth']['metrics'][key]
+        for key in metric_names
+    }
+
     report = {'config': config, 'environment': {'python': platform.python_version(),
               'torch': str(torch.__version__), 'device': str(device), 'threads': args.threads},
               'results': {name: {k: v for k, v in result.items() if k not in ['image', 'sigmas']}
-                          for name, result in results.items()}, 'delta_smooth_minus_original': delta}
+                          for name, result in results.items()},
+              'delta_smooth_minus_original': delta_smooth,
+              'delta_edge_minus_original': delta_edge,
+              'delta_edge_minus_smooth': delta_edge_vs_smooth}
     report_path = outdir / ('metrics.json' if args.command == 'train' else 'demo_metrics.json')
     report_path.write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2), flush=True)
