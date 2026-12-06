@@ -206,3 +206,8 @@ projectBrief.md
 /smooth_sigma_results/*
 !/smooth_sigma_results/original.pt
 !/smooth_sigma_results/smooth.pt
+
+# Local Edge-Aware Sigma experiment outputs
+/edge_aware_test/
+/edge_aware_results/
+
