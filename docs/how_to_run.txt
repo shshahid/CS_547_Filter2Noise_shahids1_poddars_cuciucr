@@ -43,24 +43,40 @@ Reopen PowerShell, enter the project folder again, then run:
 
 4. RUN THE PREPARED DEMO WITHOUT TRAINING
 
-  python compare_smooth_sigmas.py demo --output smooth_sigma_results
+On Windows, double-click run_smooth.bat for Smooth Sigma Maps, or run_all.bat
+to also include Edge-Aware. These launchers find the prepared .venv or
+filter2noise-cpu Conda environment and call Python automatically.
+run_demo.cmd is their shared helper, not a separate demo.
+
+Alternatively, from an activated terminal:
+
+  python run_smooth.py
 
 The saved models are loaded without retraining. Two windows show the CT image
 comparison and the Sigma maps. Close both windows to finish.
 
+To include the team's Edge-Aware variant, run:
+
+  python run_all.py
+
+This requires original.pt, smooth.pt and edge_aware.pt in smooth_sigma_results.
+Use --output PATH with either run script to select another saved-model folder.
+Both run scripts perform demo only; they never start training.
+
 5. TRAIN BOTH MODELS FROM SCRATCH
 
-  python compare_smooth_sigmas.py train --epochs 500 --strength 1 --output smooth_sigma_run2
+  python compare_smooth_sigmas.py train --variant smooth --epochs 500 --strength 1 --output smooth_sigma_run2
 
 This trains original Filter2Noise for 500 steps, then Filter2Noise + Smooth Sigma
 Maps for 500 steps. The trained models and results are saved in smooth_sigma_run2.
 The same two windows appear after processing.
 
 Use a new output folder name for each training run. Do not reuse a nonempty folder.
+To train all three variants, use --variant all instead of --variant smooth.
 
 6. RUN THE NEWLY TRAINED MODELS WITHOUT RETRAINING
 
-  python compare_smooth_sigmas.py demo --output smooth_sigma_run2
+  python run_smooth.py --output smooth_sigma_run2
 
 7. NEXT TIME
 
