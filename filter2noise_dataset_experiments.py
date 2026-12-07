@@ -283,7 +283,8 @@ def plot_results(original, noisy, denoised, metrics, file_name, save_path=None):
             pad_inches=0,
             dpi=300
         )
-    plt.show(block=False)
+        plt.close(fig)
+    #plt.show()
 
 
 def plot_sigmas(sigmas_list, file_name, save_path=None):
@@ -328,7 +329,8 @@ def plot_sigmas(sigmas_list, file_name, save_path=None):
             pad_inches=0,
             dpi=300
         )
-    plt.show(block=False)
+        plt.close(fig)
+    #plt.show()
 
 
 def save_sigmas_maps_separately(sigmas_list, save_path=None):
