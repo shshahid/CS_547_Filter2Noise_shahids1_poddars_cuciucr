@@ -316,6 +316,8 @@ def digest(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['train', 'demo'])
+    parser.add_argument('--variant', choices=['smooth', 'all'], default='all',
+                        help='smooth: baseline + Smooth Sigma; all: also Edge-Aware (default)')
     parser.add_argument('--output', type=Path, default=ROOT / 'smooth_sigma_results')
     parser.add_argument('--data-dir', type=Path, default=ROOT)
     parser.add_argument('--epochs', type=int, default=500)
@@ -345,8 +347,17 @@ def main():
     outdir = args.output.resolve()
     if args.command == 'train' and outdir.exists() and any(outdir.iterdir()):
         parser.error('Output directory is not empty; choose a new --output to preserve runs')
-    if args.command == 'demo' and not (outdir / 'original.pt').exists():
-        parser.error('No saved models; run train first or specify the trained --output')
+    experiments = [('original', 0.0, False), ('smooth', strength_setting, False)]
+    if args.variant == 'all':
+        experiments.append(('edge_aware', strength_setting, True))
+    if args.command == 'demo':
+        missing = [f'{name}.pt' for name, _, _ in experiments
+                   if not (outdir / f'{name}.pt').is_file()]
+        if missing:
+            parser.error(f"Missing saved models in {outdir}: {', '.join(missing)}. "
+                         f"Train --variant {args.variant} in a new --output directory, "
+                         "or select --output with the saved models. "
+                         "Use --variant smooth if only comparing baseline and Smooth Sigma Maps.")
     outdir.mkdir(parents=True, exist_ok=True)
     noisy_path = args.data_dir / 'noisy.npy'
     noisy_np = np.load(noisy_path)
@@ -359,11 +370,6 @@ def main():
               'patch_size': 8, 'stages': 2, 'strength': strength_setting,
               'noisy_sha256': digest(noisy_path)}
     results = {}
-    ##for name, strength in [('original', 0.0), ('smooth', strength_setting)]:
-    experiments = [('original', 0.0, False),
-                   ('smooth', strength_setting, False),
-                   ('edge_aware', strength_setting, True)
-                   ]
     for name, strength, edge_aware in experiments:
         if args.command == 'train':
             print(f'Training {name}: {config}, strength={strength}', flush=True)
@@ -388,7 +394,10 @@ def main():
             config = checkpoint['config']
             if config['noisy_sha256'] != digest(noisy_path):
                 raise ValueError('Demo must use the same noisy image as training')
-            model = new_model(config, checkpoint['strength'], device)
+            edge_aware = checkpoint.get('edge_aware', edge_aware)
+            model = new_model(config, checkpoint['strength'], device,
+                              edge_aware=edge_aware,
+                              edge_sensitivity=checkpoint.get('edge_sensitivity', 12.0))
             model.load_state_dict(checkpoint['state_dict'])
             train_seconds = checkpoint['train_seconds']
         output, sigmas, inference_seconds = infer(model, noisy, device)
@@ -425,20 +434,21 @@ def main():
     delta_edge = {
         key: results['edge_aware']['metrics'][key] - results['original']['metrics'][key]
         for key in metric_names
-    }
+    } if 'edge_aware' in results else None
 
     delta_edge_vs_smooth = {
         key: results['edge_aware']['metrics'][key] - results['smooth']['metrics'][key]
         for key in metric_names
-    }
+    } if 'edge_aware' in results else None
 
     report = {'config': config, 'environment': {'python': platform.python_version(),
               'torch': str(torch.__version__), 'device': str(device), 'threads': args.threads},
               'results': {name: {k: v for k, v in result.items() if k not in ['image', 'sigmas']}
                           for name, result in results.items()},
-              'delta_smooth_minus_original': delta_smooth,
-              'delta_edge_minus_original': delta_edge,
-              'delta_edge_minus_smooth': delta_edge_vs_smooth}
+              'delta_smooth_minus_original': delta_smooth}
+    if 'edge_aware' in results:
+        report['delta_edge_minus_original'] = delta_edge
+        report['delta_edge_minus_smooth'] = delta_edge_vs_smooth
     report_path = outdir / ('metrics.json' if args.command == 'train' else 'demo_metrics.json')
     report_path.write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2), flush=True)
