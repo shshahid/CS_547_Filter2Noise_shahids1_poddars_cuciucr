@@ -6,6 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import pydicom
 from pydicom.pixels import apply_modality_lut
+import csv
 
 from loguru import logger
 from skimage.metrics import peak_signal_noise_ratio as compare_psnr
@@ -241,7 +242,7 @@ def prepare_for_display(img):
 #                             Plotting Functions                              #
 ###############################################################################
 
-def plot_results(original, noisy, denoised, metrics, save_path=None):
+def plot_results(original, noisy, denoised, metrics, file_name, save_path=None):
     """
     Plot original, noisy, and denoised images side by side with PSNR and SSIM annotations.
 
@@ -277,7 +278,7 @@ def plot_results(original, noisy, denoised, metrics, save_path=None):
     plt.tight_layout()
     if save_path:
         plt.savefig(
-            os.path.join(save_path, 'results_with_metrics_pixel.png'),
+            os.path.join(save_path, file_name),
             bbox_inches='tight',
             pad_inches=0,
             dpi=300
@@ -285,7 +286,7 @@ def plot_results(original, noisy, denoised, metrics, save_path=None):
     plt.show()
 
 
-def plot_sigmas(sigmas_list, save_path=None):
+def plot_sigmas(sigmas_list, file_name, save_path=None):
     """
     Plot sigma maps (sigma_x, sigma_y, sigma_r) for each stage in a multi-stage pipeline.
 
@@ -322,7 +323,7 @@ def plot_sigmas(sigmas_list, save_path=None):
     plt.tight_layout()
     if save_path:
         plt.savefig(
-            os.path.join(save_path, 'sigmas_all_stages.png'),
+            os.path.join(save_path, file_name),
             bbox_inches='tight',
             pad_inches=0,
             dpi=300
@@ -989,8 +990,7 @@ def get_dicom_files(folder):
     return sorted(files)
 
 def load_data(filepath):
-    """Load one DICOM image, apply its modality transform,
-        and min-max normalize it to [0, 1]"""
+    """Load one DICOM image and min-max normalize it to [0, 1]"""
     dicom = pydicom.dcmread(filepath)
     img_array = apply_modality_lut(dicom.pixel_array, dicom).astype(np.float32)
     # Convert color image to grayscale by averaging RGB channels
@@ -1004,8 +1004,10 @@ def load_data(filepath):
         img_array = (img_array - img_min) / (img_max - img_min)
     else:
         raise ValueError(f"Constant image: {filepath}")
-
-    return img_array.astype(np.float32), dicom
+    
+    in_channels = 1  # e.g., 1 for grayscale
+    
+    return img_array.astype(np.float32), dicom, in_channels
 
 def save_image(image_np, filename, in_channels):
     """
@@ -1024,6 +1026,12 @@ def save_image(image_np, filename, in_channels):
     plt.close()
     logger.info(f"Saved {filename}")
 
+def add_gaussian_noise(image, sigma, seed):
+    """Add reproducible zero-mean Gaussian noise, also normalized"""
+    rng = np.random.default_rng(seed)
+    noise = rng.normal(loc=0.0, scale=sigma, size=image.shape).astype(np.float32)
+    
+    return np.clip(image + noise, 0.0, 1.0).astype(np.float32)
 
 ###############################################################################
 #                                   Main                                      #
@@ -1043,55 +1051,114 @@ def main():
       7. Evaluate the results using PSNR/SSIM metrics.
       8. Save and visualize the denoised image, along with sigma maps.
     """
+    # ----- CONFIG -----
     DATA_DIR = "./dicom_dir"
+    OUTPUT_DIR = "./dicom_dataset_output"
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    # Standard deviations of additive Gaussian noise
+    NOISE_LEVELS = [0.01, 0.02, 0.05, 0.10]
+    # Can set to a few for quick test, set to None for all images
+    MAX_IMAGES = 3
+    # if True saves all images you run, otherwise only saves first as example
+    # but will still save all metrics to CSV
+    SAVE_ALL_IMAGES = True
+    SEED = 77
+    EPOCHS = 500
     
-    device = setup_environment()
     setup_logger()
-    logger.info("Starting denoising pipeline...")
+    
+    dicom_files = get_dicom_files(DATA_DIR)
+    if not dicom_files:
+        raise FileNotFoundError(f"No .dcm files found in: {DATA_DIR}")
+    logger.info(f"Found {len(dicom_files)} DICOM images")
+    
+    results = []
+    for image_index, filepath in enumerate(dicom_files):
+        filename = os.path.basename(filepath)
+        logger.info(f"Processing image {image_index + 1}/{len(dicom_files)}: {filename}")
+        # Load Data
+        try:
+            clean_image, dicom, in_channels = load_data(filepath)
+        except Exception as exc:
+            logger.exception(f"Could not load {filename}: {exc}")
+            continue
+        patient_id = str(getattr(dicom, "PatientID", "Unknown"))        
+        
+        for noise_index, noise_sigma in enumerate(NOISE_LEVELS):
+            logger.info(f"{filename} | Gaussian noise sigma={noise_sigma:.3f}")
+            
+            noise_seed = SEED + image_index * 1000 + noise_index
+            noisy_image = add_gaussian_noise(clean_image, sigma=noise_sigma, seed=noise_seed)
+            
+            device = setup_environment(SEED)
+            noisy = prepare_image(noisy_image, device)
+            #logger.info("Starting denoising pipeline...")
 
-    # Load Data
-    image, noisy_image, in_channels = load_data()
-    noisy = prepare_image(noisy_image, device)
+            # Initialize model and training utilities
+            model = DenoisingPipeline(num_stages=2, patch_size=8).to(device)
+            optimizer = optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.01)
+            scheduler = OneCycleLR(optimizer, max_lr=0.001, epochs=EPOCHS, steps_per_epoch=1)
+            loss_function = LossFunction(device, lambda_=400)
 
-    # Initialize model and training utilities
-    model = DenoisingPipeline(num_stages=2, patch_size=8).to(device)
-    optimizer = optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.01)
-    scheduler = OneCycleLR(optimizer, max_lr=0.001, epochs=500, steps_per_epoch=1)
-    loss_function = LossFunction(device, lambda_=400)
+            # Train model
+            start_time = time.time()
+            train_model(model, noisy, loss_function, optimizer, scheduler, epochs=500)
+            inference_time = time.time() - start_time
 
-    # Train model
-    start_time = time.time()
-    train_model(model, noisy, loss_function, optimizer, scheduler, epochs=500)
-    inference_time = time.time() - start_time
+            model.eval()
+            #logger.info(
+            #    "Number of trainable parameters: {}".format(
+            #        sum(p.numel() for p in model.parameters() if p.requires_grad)
+            #    )
+            #)
+            # Inference
+            with torch.no_grad():
+                denoised, sigmas_list = model(noisy, return_sigmas=True)
+                denoised_image = restore_image(denoised)
+                
+            denoised_image = np.clip(denoised_image, 0.0, 1.0).astype(np.float32)
 
-    model.eval()
-    logger.info(
-        "Number of trainable parameters: {}".format(
-            sum(p.numel() for p in model.parameters() if p.requires_grad)
-        )
-    )
+            # Compute and print metrics
+            logger.info(f"Inference time: {inference_time:.4f} seconds")
+            metrics = compute_metrics(clean_image, noisy_image, denoised_image, in_channels)
+            for key, value in metrics.items():
+                logger.info(f"{key}: {value:.4f}")
 
-    # Inference
-    with torch.no_grad():
-        denoised, sigmas_list = model(noisy, return_sigmas=True)
-        denoised_image = restore_image(denoised)
+            row = {
+                "filename": filename,
+                "patient_id": patient_id,
+                "noise_sigma": noise_sigma,
+                "noise_seed": noise_seed,
+                "psnr_noisy": metrics["psnr_noisy"],
+                "psnr_denoised": metrics["psnr_denoised"],
+                "ssim_noisy": metrics["ssim_noisy"],
+                "ssim_denoised": metrics["ssim_denoised"],
+                "inference_time_seconds": inference_time,
+            }
+            results.append(row)
+            
+            res_file_name = f"{os.path.join(os.path.splitext(filename)[0])}_results.png"
+            sig_file_name = f"{os.path.join(os.path.splitext(filename)[0])}_sigmas.png"
+            if not SAVE_ALL_IMAGES and image_index == 0:
+                example_dir = os.path.join(OUTPUT_DIR, f"output_noise_{noise_sigma:.3f}")
+                os.makedirs(example_dir, exist_ok=True)
 
-    logger.info(f"Inference time: {inference_time:.4f} seconds")
-
-    # Compute and print metrics
-    metrics = compute_metrics(image, noisy_image, denoised_image, in_channels)
-    for key, value in metrics.items():
-        logger.info(f"{key}: {value:.4f}")
-
-    # Example of saving a final denoised image (uncomment if needed):
-    # save_image(denoised_image, "denoised_image_result.png", in_channels)
-
-    plot_results(image, noisy_image, denoised_image, metrics, save_path='.')
-    plot_sigmas(sigmas_list, save_path='.')
-
-    # Optionally, save sigma maps for each stage:
-    # save_sigmas_maps_separately(sigmas_list, save_path='sigmas_maps')
-
+                plot_results(clean_image, noisy_image, denoised_image, metrics,
+                             res_file_name, save_path=example_dir)
+                plot_sigmas(sigmas_list, sig_file_name, save_path=example_dir)
+            else:
+                plot_results(clean_image, noisy_image, denoised_image, metrics,
+                             res_file_name, save_path=example_dir)
+                plot_sigmas(sigmas_list, sig_file_name, save_path=example_dir)
+                
+            # Example of saving a final denoised image (uncomment if needed):
+            # save_image(denoised_image, "denoised_image_result.png", in_channels)
+            # Optionally, save sigma maps for each stage:
+            # save_sigmas_maps_separately(sigmas_list, save_path='sigmas_maps')
+    if not results:
+        raise RuntimeError("No DICOM images were successfully processed.")
+    
+    
 
 if __name__ == '__main__':
     main()
