@@ -1,0 +1,107 @@
+{
+  "config": {
+    "epochs": 500,
+    "seed": 77,
+    "lr": 0.001,
+    "lambda": 400,
+    "patch_size": 8,
+    "stages": 2,
+    "strength": 1.0,
+    "noisy_sha256": "b84ca5a38b8908f490e18be87ecba7ed65927c387bef8398f3defd8b9c3dd103"
+  },
+  "environment": {
+    "python": "3.13.15",
+    "torch": "2.14.0+cpu",
+    "device": "cpu",
+    "threads": 4
+  },
+  "results": {
+    "original": {
+      "edge_aware": false,
+      "train_seconds": 393.7309012999758,
+      "inference_seconds": 0.8848163000075147,
+      "boundary_jumps": [
+        {
+          "sigma_x": 0.00044617176172323525,
+          "sigma_y": 0.00026318049640394747,
+          "sigma_r": 2.03214367502369e-05
+        },
+        {
+          "sigma_x": 0.0005890018655918539,
+          "sigma_y": 0.00039293584995903075,
+          "sigma_r": 0.00023247193894349039
+        }
+      ],
+      "metrics": {
+        "psnr_noisy": 34.984174071122574,
+        "psnr_denoised": 38.795671937379275,
+        "ssim_noisy": 0.820613533089194,
+        "ssim_denoised": 0.9070179338570408,
+        "mse_denoised": 0.00013195711336355957
+      }
+    },
+    "smooth": {
+      "edge_aware": false,
+      "train_seconds": 506.88133950001793,
+      "inference_seconds": 0.6391974000143819,
+      "boundary_jumps": [
+        {
+          "sigma_x": 5.705915464204736e-05,
+          "sigma_y": 3.4142969525419176e-05,
+          "sigma_r": 2.7486789804243017e-06
+        },
+        {
+          "sigma_x": 8.098053513094783e-05,
+          "sigma_y": 5.7291916164103895e-05,
+          "sigma_r": 3.7273675843607634e-05
+        }
+      ],
+      "metrics": {
+        "psnr_noisy": 34.984174071122574,
+        "psnr_denoised": 38.79672992419576,
+        "ssim_noisy": 0.820613533089194,
+        "ssim_denoised": 0.9070344796837625,
+        "mse_denoised": 0.00013192497114567002
+      }
+    },
+    "edge_aware": {
+      "edge_aware": true,
+      "train_seconds": 549.3854337999946,
+      "inference_seconds": 0.3443822999834083,
+      "boundary_jumps": [
+        {
+          "sigma_x": 5.3830273827770725e-05,
+          "sigma_y": 3.1805375328985974e-05,
+          "sigma_r": 2.475240080457297e-06
+        },
+        {
+          "sigma_x": 7.284421008080244e-05,
+          "sigma_y": 4.923435335513204e-05,
+          "sigma_r": 2.9694881959585473e-05
+        }
+      ],
+      "metrics": {
+        "psnr_noisy": 34.984174071122574,
+        "psnr_denoised": 38.796084352191855,
+        "ssim_noisy": 0.820613533089194,
+        "ssim_denoised": 0.9070213934758076,
+        "mse_denoised": 0.0001319445830385015
+      }
+    }
+  },
+  "delta_smooth_minus_original": {
+    "psnr_denoised": 0.0010579868164839468,
+    "ssim_denoised": 1.6545826721725554e-05,
+    "mse_denoised": -3.214221788955338e-08
+  },
+  "delta_edge_minus_original": {
+    "psnr_denoised": 0.0004124148125796978,
+    "ssim_denoised": 3.459618766799011e-06,
+    "mse_denoised": -1.2530325058064196e-08
+  },
+  "delta_edge_minus_smooth": {
+    "psnr_denoised": -0.000645572003904249,
+    "ssim_denoised": -1.3086207954926543e-05,
+    "mse_denoised": 1.9611892831489187e-08
+  }
+}
