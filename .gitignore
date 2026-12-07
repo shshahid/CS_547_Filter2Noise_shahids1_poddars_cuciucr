@@ -211,3 +211,8 @@ projectBrief.md
 /edge_aware_test/
 /edge_aware_results/
 
+# Dataset experiments
+/dicom_dir/
+/dicom_dataset_output/*
+!/dicom_dataset_output/per_image_results.csv
+!/dicom_dataset_output/summary_by_noise_level.csv

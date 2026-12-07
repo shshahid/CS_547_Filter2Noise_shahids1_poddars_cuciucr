@@ -19,7 +19,7 @@ This repository is a fork of the original Filter2Noise repository and was modifi
 
 ### Class Project Modifications
 
-Our project evaluates the original Filter2Noise method and adds two extensions to the sigma-map processing used by the Attention-Guided Bilateral Filter (AGBF).
+Our project evaluates the original Filter2Noise method, tests on a new dataset, and adds two extensions to the sigma-map processing used by the Attention-Guided Bilateral Filter (AGBF).
 
 #### 1. Smooth Sigma Maps
 
@@ -34,6 +34,13 @@ The Edge-Aware Smooth Sigma Maps extension adds an image-gradient-based gate to 
 In relatively flat image regions, stronger sigma-map smoothing is allowed. Near strong image edges, smoothing is reduced so the method can better preserve local anatomical boundaries.
 
 The extension keeps the original Filter2Noise behavior available when sigma smoothing is disabled.
+
+#### 3. Dataset Experiments
+The Dataset Experiment simply tests the original Filter2Noise code on a new dataset (found here: https://www.kaggle.com/datasets/kmader/siim-medical-images/data). The dataset must be downloaded, and the "dicom_dir" folder placed in the MAIN directory. Then the code can simply be run. 
+
+The code reads in the .dcm images, then adds artificial noise to the CT images. It then runs the default Filter2Noise denoising pipeline. For each image, it runs 4 different intensities of noise.
+
+The epochs, seed, and image output can be adjusted (how many images to run on, and how many images to save). It saves the output images as well as 2 CSVs: one for per image metrics, and one for per noise level summary metrics.
 
 ### Environment Setup
 
@@ -64,6 +71,12 @@ Run the Edge-Aware Smooth Sigma Maps tests:
 python test_edge_aware_sigmas.py
 ```
 
+Run the Dataset Experiments:
+
+```bash
+python filter2noise_dataset_experiments.py
+```
+
 ### Run the Class Experiments
 
 The comparison script evaluates:
@@ -71,6 +84,7 @@ The comparison script evaluates:
 1. Original Filter2Noise
 2. Filter2Noise + Smooth Sigma Maps
 3. Filter2Noise + Edge-Aware Smooth Sigma Maps
+4. Original Filter2Noise with new dataset
 
 Run the final 500-epoch experiment with:
 
@@ -108,7 +122,7 @@ Additional project documentation is available in the `docs` directory.
 
 ### Dataset
 
-No new external dataset was added for the class-project extensions. The experiments use the CT data already provided with the Filter2Noise repository.
+One external dataset was used for the class-project extensions to test the robustness of the original Filter2Noise code (found here: https://www.kaggle.com/datasets/kmader/siim-medical-images/data). However, the other 2 experiments only use the CT data already provided with the Filter2Noise repository.
 
 
 <!-- Optional: Add a Table of Contents here if desired -->
