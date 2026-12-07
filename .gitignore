@@ -211,3 +211,5 @@ projectBrief.md
 /edge_aware_test/
 /edge_aware_results/
 
+# Dataset experiments
+/dicom_dir/
