@@ -7,6 +7,110 @@
 **Published in the Journal of Medical Imaging, 13(2):024004, 2026.**  
 [Paper](https://doi.org/10.1117/1.JMI.13.2.024004) · [arXiv](https://arxiv.org/abs/2504.13519)
 
+## CS 547 Final Project Fork
+
+This repository is a fork of the original Filter2Noise repository and was modified for the CS 547 Computer Vision & Image Processing final research project at SUNY Polytechnic Institute.
+
+### Team Members
+
+- Shreyasee Poddar
+- Roman Cuciuc
+- Shazman Shahid
+
+### Class Project Modifications
+
+Our project evaluates the original Filter2Noise method and adds two extensions to the sigma-map processing used by the Attention-Guided Bilateral Filter (AGBF).
+
+#### 1. Smooth Sigma Maps
+
+The original Filter2Noise implementation expands patch-level sigma values using nearest-neighbor interpolation. This can create abrupt block boundaries in the predicted sigma maps.
+
+The Smooth Sigma Maps extension adds bilinear interpolation so the predicted sigma values vary more smoothly across neighboring patches.
+
+#### 2. Edge-Aware Smooth Sigma Maps
+
+The Edge-Aware Smooth Sigma Maps extension adds an image-gradient-based gate to the smoothing process.
+
+In relatively flat image regions, stronger sigma-map smoothing is allowed. Near strong image edges, smoothing is reduced so the method can better preserve local anatomical boundaries.
+
+The extension keeps the original Filter2Noise behavior available when sigma smoothing is disabled.
+
+### Environment Setup
+
+Install the required packages with:
+
+```bash
+pip install -r requirements.txt
+```
+
+The final experiments were run using:
+
+- Python 3.13.15
+- PyTorch 2.14.0+cpu
+- CPU execution
+- 4 threads
+
+### Tests
+
+Run the original Smooth Sigma Maps tests:
+
+```bash
+python test_smooth_sigmas.py
+```
+
+Run the Edge-Aware Smooth Sigma Maps tests:
+
+```bash
+python test_edge_aware_sigmas.py
+```
+
+### Run the Class Experiments
+
+The comparison script evaluates:
+
+1. Original Filter2Noise
+2. Filter2Noise + Smooth Sigma Maps
+3. Filter2Noise + Edge-Aware Smooth Sigma Maps
+
+Run the final 500-epoch experiment with:
+
+```bash
+python compare_smooth_sigmas.py train --epochs 500 --strength 1 --edge-sensitivity 12 --output edge_aware_results --no-show
+```
+
+Reload and evaluate the saved checkpoints with:
+
+```bash
+python compare_smooth_sigmas.py demo --output edge_aware_results --no-show
+```
+
+The final experiment uses the same input CT pair and settings for all three methods to provide a fair comparison.
+
+### Final Experiment Results
+
+| Method | PSNR (dB) | SSIM | MSE |
+|---|---:|---:|---:|
+| Original Filter2Noise | 38.795672 | 0.90701793 | 0.0001319571 |
+| Smooth Sigma Maps | 38.796730 | 0.90703448 | 0.0001319250 |
+| Edge-Aware Smooth Sigma Maps | 38.796084 | 0.90702139 | 0.0001319446 |
+
+Smooth Sigma Maps produced the best overall PSNR and SSIM in this experiment.
+
+Edge-Aware Smooth Sigma Maps performed slightly better than the original Filter2Noise while also reducing discontinuities in the sigma maps. Its purpose is to reduce smoothing near strong image edges while still smoothing homogeneous regions.
+
+Final metrics and comparison figures are available in:
+
+```text
+docs/edge_aware_results/
+```
+
+Additional project documentation is available in the `docs` directory.
+
+### Dataset
+
+No new external dataset was added for the class-project extensions. The experiments use the CT data already provided with the Filter2Noise repository.
+
+
 <!-- Optional: Add a Table of Contents here if desired -->
 
 ## Table of Contents

@@ -1,0 +1,283 @@
+FILTER2NOISE + SMOOTH SIGMA MAPS
+Technical description
+
+1. PURPOSE
+
+Smooth Sigma Maps extends the original Filter2Noise method by making its spatial
+filter-parameter maps vary smoothly between neighboring image blocks. It changes
+the parameters used inside denoising. It does not blur the final image, sharpen
+the display, or change image contrast to alter its appearance.
+
+Original Filter2Noise predicts one set of three Sigma values for each 8x8 block.
+It expands those values to the full image by repeating each block's prediction
+over its pixels. Adjacent blocks can therefore use abruptly different filtering
+parameters. The extension replaces this expansion with bilinear interpolation,
+allowing gradual transitions between block predictions.
+
+The intended benefit is more spatially consistent filtering across block
+boundaries. Parameter-map discontinuities do not by themselves establish that
+the original output has visible block artifacts; the final CT must be evaluated
+separately from the appearance of its Sigma maps.
+
+2. ORIGINAL FILTER2NOISE
+
+Filter2Noise learns denoising parameters from one noisy CT image. It does not
+require a clean target during training. Its attention-based Sigma predictor
+controls an Attention-Guided Bilateral Filter (AGBF).
+
+A bilateral filter calculates each output pixel as a weighted average of nearby
+pixels. The weights depend on both spatial distance and intensity difference.
+Nearby pixels with similar intensities can contribute strongly. Pixels with very
+different intensities can receive less weight, helping retain intensity edges.
+
+The project uses two stages:
+  Stage 1 filters the noisy input.
+  Stage 2 filters the output of Stage 1.
+
+Each stage predicts its own Sigma maps from its input. Stage 2's output is the
+final denoised image. The two stages are trained together as one pipeline.
+
+3. WHAT SIGMA X, SIGMA Y AND SIGMA R MEAN
+
+Sigma X controls the horizontal spatial spread of a filter's weights.
+A larger value allows more influence from pixels farther away horizontally.
+
+Sigma Y controls the vertical spatial spread.
+A larger value allows more influence from pixels farther away vertically.
+
+Sigma R controls sensitivity to intensity differences, also called the range
+kernel. A smaller value strongly reduces the contribution of pixels whose
+brightness differs from the center pixel. A larger value allows more mixing
+across intensity differences. It is a filter parameter, not a direct measurement
+of the image's noise level.
+
+Conceptually, the weight of a neighboring pixel is proportional to:
+
+  exp(-dx^2 / (2 * SigmaX^2) - dy^2 / (2 * SigmaY^2))
+  multiplied by
+  exp(-(neighbor_intensity - center_intensity)^2 / (2 * SigmaR^2))
+
+The weights are normalized before the weighted average is calculated. Sigma X
+and Y relate to distances in pixels; Sigma R relates to intensity differences
+on the normalized [0,1] scale. All Sigma values are positive. Larger values are
+not automatically better: the model learns a balance between averaging noise
+and retaining image structure.
+
+4. HOW SMOOTH SIGMA MAPS WORKS
+
+The attention predictor and its learned weights have the same structure as in
+the original method. Only the conversion from block-level Sigma predictions
+to pixel-level maps changes.
+
+Nearest-neighbor expansion, N:
+  Repeat each predicted value over its block. This produces piecewise-constant
+  maps, with possible jumps at the block boundaries.
+
+Bilinear expansion, B:
+  Combine neighboring grid predictions using distance-based interpolation.
+  This produces gradual transitions across the image. The implementation uses
+  PyTorch bilinear interpolation with align_corners=False.
+
+The supported blend is:
+
+  effective_sigma = (1 - strength) * N + strength * B
+
+Strength 0 follows the original nearest-neighbor path exactly.
+Strength 1 uses fully bilinear maps and is the selected team configuration.
+Intermediate strengths blend the two expansions. Strength is not a percentage
+improvement in image quality.
+
+The selected configuration applies strength 1 to Sigma X, Y and R in both stages.
+The smoothed maps are passed directly to the existing AGBF computation. They are
+also the actual maps returned for plotting. The extension operates during both
+training and inference, rather than smoothing only a saved plot.
+
+Interpolation adds no trainable parameters and preserves positive Sigma values.
+Gradients continue to flow through interpolation during training. The original
+filtering equations, architecture, number of stages, loss and optimizer remain
+unchanged. The existing spatial-kernel-size rule also remains unchanged.
+
+5. TRAINING AND CHECKPOINTS
+
+The comparison trains two independent instances of the same architecture:
+  Original Filter2Noise: strength 0.
+  Filter2Noise + Smooth Sigma Maps: strength 1.
+
+Both start from the same seed and use the same training settings. They learn
+different weights because their Sigma expansions differ during training.
+The extended model does not take the original model's final image as its input.
+
+Settings for the prepared comparison:
+  500 training steps per model; two sequential training runs.
+  Seed 77; patch size 8; two stages.
+  AdamW; learning rate 0.001; weight decay 0.01.
+  OneCycleLR; maximum learning rate 0.001; one update per epoch.
+  Lambda 400; CPU; four PyTorch threads.
+
+The original self-supervised loss combines consistency between downsampled
+versions of the noisy image and the model output with a Difference-of-Gaussians
+edge term. Euclidean Local Shuffle is part of the original training process.
+Lambda weights the edge term relative to the other loss terms. It is not the
+Sigma smoothing strength. The extension does not introduce a new loss term.
+
+A checkpoint is a saved file containing the learned weights and settings.
+original.pt stores the original model; smooth.pt stores the extended model.
+Training creates both files. Demo loads them and performs inference without
+updating their weights. Original defaults remain available through the upstream
+entry point; compare_smooth_sigmas.py provides the side-by-side team comparison.
+
+6. INPUT DATA AND THE ROLE OF THE REFERENCE
+
+noisy.npy is the noisy CT image used for training and inference.
+clean.npy is the matching reference used for display and evaluation only.
+The comparison code loads the clean reference after both models have completed
+training and/or inference. It is not a training target or an input to denoising.
+
+The pair must show the same slice with matching pixel positions, shape and
+intensity mapping. The current pipeline expects finite 2D grayscale arrays in
+[0,1] with height and width divisible by 16. Normalizing each image independently
+to its own minimum and maximum can make their intensity scales inconsistent.
+
+Only one demonstration pair is included. For a new image, train both models on
+that new noisy input and save them in a new run folder. Demo verifies the noisy
+file against the fingerprint stored during training. The saved single-image
+weights are not established as a general model for arbitrary scans.
+
+The official Filter2Noise README reports experiments on the Mayo Clinic LDCT
+Challenge. Additional paired reconstructed CT data are available separately from
+the Mayo Clinic collection on TCIA:
+  https://www.cancerimagingarchive.net/collection/ldct-and-projection-data/
+
+Corresponding full-dose and low-dose slices can provide a reference/input pair.
+A full-dose image is a lower-noise reference, not a perfectly noise-free image.
+Conversion to paired .npy files is a separate preparation step; the current
+comparison entry point does not perform this conversion.
+
+A reference image with artificially added noise can also form a pair. Such an
+evaluation must be identified as a synthetic-noise test.
+
+7. FIRST WINDOW: CT IMAGE COMPARISON
+
+The first window contains four columns:
+
+  Original -> Noisy -> Filter2Noise -> Filter2Noise + Smooth Sigma Maps
+
+Original means the clean reference image. It does not mean the original model.
+Noisy means the shared input image.
+Filter2Noise means the final Stage 2 output of the original model.
+Filter2Noise + Smooth Sigma Maps means the final Stage 2 output of the extension.
+
+All four images use the same grayscale range [0,1], dimensions and orientation.
+No separate contrast adjustment is applied to make one result look better.
+
+PSNR and SSIM appear above the noisy and denoised images:
+
+  PSNR measures reconstruction error relative to the reference on a logarithmic
+  scale, in decibels (dB). Higher is better. With a data range of 1,
+  PSNR = 10 * log10(1 / MSE). A percentage change in PSNR should not be read as
+  the same percentage change in image quality.
+
+  SSIM compares local luminance, contrast and structure with the reference.
+  Higher is better; a value of 1 indicates identical images under this metric.
+  It is not a percentage of correctly preserved anatomical structures.
+
+  MSE is the mean squared pixel difference from the reference. Lower is better.
+  It is recorded in the detailed metrics report rather than in the image titles.
+
+Titles round the displayed metrics. JSON reports contain more precise values.
+Metric comparisons require the same reference, alignment and intensity scale.
+
+8. SECOND WINDOW: SIGMA MAP COMPARISON
+
+The second window contains four rows and three columns.
+
+Rows, from top to bottom:
+  Original - Stage 1
+  Extended - Stage 1
+  Original - Stage 2
+  Extended - Stage 2
+
+Here Original means the original Filter2Noise model, not clean.npy.
+Extended means Filter2Noise + Smooth Sigma Maps.
+
+Columns, from left to right:
+  Sigma X
+  Sigma Y
+  Sigma R
+
+Each colored image shows how one filtering parameter varies across the CT slice.
+The colorbar gives numerical Sigma values. Purple indicates lower values and
+yellow indicates higher values in the displayed viridis scale. These colors are
+parameter values, not tissue categories, confidence scores or image errors.
+
+Each column shares one numerical color range across all four rows. Compare an
+original row with the extended row immediately below it to examine the same
+stage and parameter. Because both stages share the column's range, within-stage
+variations may occupy a narrow part of the color scale. A nearly uniform color
+does not necessarily mean every parameter value is identical.
+
+The extended rows show the gradual transitions produced by interpolation. The
+maps are actual filtering inputs, not fabricated illustrations. Their smoothness
+and the final CT quality are different measurements and must be reported
+separately.
+
+Both windows are constructed before the script waits for interaction. Depending
+on the desktop, one can cover the other. Closing both returns control to the
+terminal. The script also saves both figures as PNG files.
+
+9. MEASURED EFFECT ON THE BUNDLED CT IMAGE
+
+The prepared 500-step comparison produced:
+
+                         Filter2Noise       + Smooth Sigma Maps
+  PSNR (dB)              38.79567194         38.79672992
+  SSIM                    0.907017934         0.907034480
+  MSE                     0.0001319571134     0.0001319249711
+
+The extended result has higher PSNR and SSIM and lower MSE on this image.
+MSE reduction is 0.024358%. These are measurements of the denoised CT outputs,
+not measurements taken from the appearance of the Sigma plots.
+
+Parameter-map continuity is evaluated by measuring absolute differences between
+neighboring pixels on opposite sides of 8x8 block boundaries. Both horizontal
+and vertical boundaries are included, separately for each stage and channel.
+
+Reduction in the mean boundary jump:
+  Stage 1: Sigma X 87.21%; Sigma Y 87.03%; Sigma R 86.47%.
+  Stage 2: Sigma X 86.25%; Sigma Y 85.42%; Sigma R 83.97%.
+
+These percentages describe Sigma-map continuity. They are not percentages of
+CT-image improvement. The CT metrics describe the final reconstruction outcome.
+The interpolation mechanism makes filtering parameters vary continuously across
+block transitions; the paired evaluation checks whether the resulting CT is
+closer to its reference.
+
+These measurements refer to the bundled image and saved training run. Results
+on additional image pairs must be measured rather than assumed. Neither PSNR
+nor SSIM alone establishes clinical diagnostic performance.
+
+10. IMPLEMENTATION AND VALIDATION
+
+filter2noise.py:
+  SigmaPredictor expands block predictions using nearest or bilinear maps.
+  AGBF consumes the selected maps in the unchanged bilateral filter.
+  DenoisingPipeline links both stages and passes smoothing settings through.
+  Default smoothing strength is 0, preserving original behavior.
+
+compare_smooth_sigmas.py:
+  Trains or loads the two matched variants, validates the input, calculates
+  metrics, saves outputs, and creates the two comparison windows.
+
+test_smooth_sigmas.py:
+  Checks exact original behavior at strength 0, bilinear map values, positive
+  finite parameters, valid gradients, output dimensions, checkpoint loading,
+  selective strengths and the four-image/twelve-map plot layouts.
+
+The restored implementation passed all five tests. Loading the prepared models
+reproduced both previously saved CT outputs exactly. A demo run does not modify
+the checkpoint files. Detailed setup and commands are in how_to_run.txt.
+
+Original method and attribution:
+  https://github.com/sypsyp97/Filter2Noise
+  Filter2Noise: A Framework for Interpretable and Zero-Shot Low-Dose CT Image
+  Denoising. The team contribution is the Smooth Sigma Maps extension.
