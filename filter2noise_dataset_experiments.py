@@ -283,7 +283,7 @@ def plot_results(original, noisy, denoised, metrics, file_name, save_path=None):
             pad_inches=0,
             dpi=300
         )
-    plt.show()
+    plt.show(block=False)
 
 
 def plot_sigmas(sigmas_list, file_name, save_path=None):
@@ -328,7 +328,7 @@ def plot_sigmas(sigmas_list, file_name, save_path=None):
             pad_inches=0,
             dpi=300
         )
-    plt.show()
+    plt.show(block=False)
 
 
 def save_sigmas_maps_separately(sigmas_list, save_path=None):
@@ -1070,6 +1070,10 @@ def main():
     dicom_files = get_dicom_files(DATA_DIR)
     if not dicom_files:
         raise FileNotFoundError(f"No .dcm files found in: {DATA_DIR}")
+    
+    if MAX_IMAGES is not None:
+        dicom_files = dicom_files[:MAX_IMAGES]
+    
     logger.info(f"Found {len(dicom_files)} DICOM images")
     
     results = []
@@ -1139,17 +1143,16 @@ def main():
             
             res_file_name = f"{os.path.join(os.path.splitext(filename)[0])}_results.png"
             sig_file_name = f"{os.path.join(os.path.splitext(filename)[0])}_sigmas.png"
+            examples_dir = os.path.join(OUTPUT_DIR, f"output_noise_{noise_sigma:.3f}")
+            os.makedirs(examples_dir, exist_ok=True)
             if not SAVE_ALL_IMAGES and image_index == 0:
-                example_dir = os.path.join(OUTPUT_DIR, f"output_noise_{noise_sigma:.3f}")
-                os.makedirs(example_dir, exist_ok=True)
-
                 plot_results(clean_image, noisy_image, denoised_image, metrics,
-                             res_file_name, save_path=example_dir)
-                plot_sigmas(sigmas_list, sig_file_name, save_path=example_dir)
+                             res_file_name, save_path=examples_dir)
+                plot_sigmas(sigmas_list, sig_file_name, save_path=examples_dir)
             else:
                 plot_results(clean_image, noisy_image, denoised_image, metrics,
-                             res_file_name, save_path=example_dir)
-                plot_sigmas(sigmas_list, sig_file_name, save_path=example_dir)
+                             res_file_name, save_path=examples_dir)
+                plot_sigmas(sigmas_list, sig_file_name, save_path=examples_dir)
                 
             # Example of saving a final denoised image (uncomment if needed):
             # save_image(denoised_image, "denoised_image_result.png", in_channels)
@@ -1158,7 +1161,33 @@ def main():
     if not results:
         raise RuntimeError("No DICOM images were successfully processed.")
     
-    
+    # CSV file for each image metrics
+    perimg_path = os.path.join(OUTPUT_DIR, "per_image_results.csv")
+    with open(perimg_path, "w", newline="", encoding="utf-8") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=list(results[0].keys()))
+        writer.writeheader()
+        writer.writerows(results)
+
+    # CSV file for total summary at each noise level metrics
+    summary_path = os.path.join(OUTPUT_DIR, "summary_by_noise_level.csv")
+    summary_rows = []
+    for noise_sigma in NOISE_LEVELS:
+        group = [row for row in results if row["noise_sigma"] == noise_sigma]
+        summary = {"noise_sigma": noise_sigma, "number_of_images": len(group)}
+        for metric in ("psnr_noisy", "psnr_denoised", "ssim_noisy", "ssim_denoised"):
+            values = np.asarray([row[metric] for row in group], dtype=np.float64)
+            summary[f"{metric}_mean"] = float(np.mean(values))
+            summary[f"{metric}_std"] = float(np.std(values, ddof=1)) if len(values) > 1 else 0.0
+        summary_rows.append(summary)
+
+    with open(summary_path, "w", newline="", encoding="utf-8") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=list(summary_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(summary_rows)
+
+    logger.info(f"Saved per-image results: {perimg_path}")
+    logger.info(f"Saved summary results: {summary_path}")
+    logger.info("Experiment completed.")
 
 if __name__ == '__main__':
     main()
