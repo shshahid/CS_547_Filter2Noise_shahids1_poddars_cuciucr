@@ -4,6 +4,8 @@ import time
 import math
 import numpy as np
 import matplotlib.pyplot as plt
+import pydicom
+from pydicom.pixels import apply_modality_lut
 
 from loguru import logger
 from skimage.metrics import peak_signal_noise_ratio as compare_psnr
@@ -979,19 +981,31 @@ def compute_metrics(image, noisy_image, denoised_image, in_channels):
 
     return metrics
 
+def get_dicom_files(folder):
+    """Return sorted DICOM files from the input folder."""
+    files = [os.path.join(folder, name)
+        for name in os.listdir(folder)
+        if name.lower().endswith(".dcm")]
+    return sorted(files)
 
-def load_data():
-    """
-    Load sample data for demonstration. Replace this with your own data loading logic.
+def load_data(filepath):
+    """Load one DICOM image, apply its modality transform,
+        and min-max normalize it to [0, 1]"""
+    dicom = pydicom.dcmread(filepath)
+    img_array = apply_modality_lut(dicom.pixel_array, dicom).astype(np.float32)
+    # Convert color image to grayscale by averaging RGB channels
+    if img_array.ndim == 3:
+        img_array = np.mean(img_array[:, :, :3], axis=2)
+    # Min/max normalization
+    img_min = img_array.min()
+    img_max = img_array.max()
 
-    Returns:
-        tuple: (clean_image, noisy_image, in_channels)
-    """
-    image = np.load('clean.npy')
-    noisy_image = np.load('noisy.npy')
-    in_channels = 1  # e.g., 1 for grayscale
-    return image, noisy_image, in_channels
+    if img_max != img_min:
+        img_array = (img_array - img_min) / (img_max - img_min)
+    else:
+        raise ValueError(f"Constant image: {filepath}")
 
+    return img_array.astype(np.float32), dicom
 
 def save_image(image_np, filename, in_channels):
     """
@@ -1029,6 +1043,8 @@ def main():
       7. Evaluate the results using PSNR/SSIM metrics.
       8. Save and visualize the denoised image, along with sigma maps.
     """
+    DATA_DIR = "./dicom_dir"
+    
     device = setup_environment()
     setup_logger()
     logger.info("Starting denoising pipeline...")
